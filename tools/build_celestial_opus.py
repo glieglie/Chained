@@ -98,3 +98,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Workflow trigger: run the MIDI assembly in GitHub Actions.
