@@ -84,7 +84,11 @@ def main():
                     scaled = int(round(source_tick * loop_ticks / art_end))
                     target_tick = loop_start + scaled
                     if target_tick <= melody_end:
-                        scheduled.append((target_tick, msg.copy(time=0)))
+                        if msg.type == "note_on" and msg.velocity > 0:
+                        msg = msg.copy(time=0, velocity=1)
+                    else:
+                        msg = msg.copy(time=0)
+                    scheduled.append((target_tick, msg))
             cycle_start += cycle_ticks
         scheduled.sort(key=lambda item: (item[0], 0 if item[1].type == "note_off" or (item[1].type == "note_on" and item[1].velocity == 0) else 1))
         result.tracks.append(to_track(scheduled, f"{palette[art_index]} - Art {art_index + 1}", melody_end))
