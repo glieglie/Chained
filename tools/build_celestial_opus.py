@@ -4,7 +4,7 @@ import random
 import mido
 
 ROOT = Path(".")
-MELODY = ROOT / "Celestial Opus by ace.mid"
+MELODY = ROOT / "toilet story 3 thatzachguy remix.mid"
 ARTS = [
     ROOT / "midi-art-to-midi (1).mid",
     ROOT / "midi-art-to-midi (2).mid",
@@ -44,9 +44,8 @@ ARTS = [
     ROOT / "midi-art-to-midi (36).mid",
     ROOT / "midi-art-to-midi (37).mid",
     ROOT / "midi-art-to-midi (48) (1).mid",
-    ROOT / "toilet story 3 thatzachguy remix.mid",
 ]
-OUTPUT = ROOT / "Celestial_Opus_with_5_Arts.mid"
+OUTPUT = ROOT / "Toilet_Story_3_with_Rainbow_Arts.mid"
 
 RAINBOW = ["RED", "ORANGE", "YELLOW", "GREEN", "BLUE", "INDIGO", "VIOLET"]
 
@@ -132,7 +131,7 @@ def main():
         result.tracks.append(mido.MidiTrack(msg.copy() for msg in source_track))
 
     # Each art file occupies 16 beats: four repeats scaled to four beats each.
-    # The five sections cycle until the melody ends.
+    # All art sections cycle until the melody ends.
     loop_ticks = 4 * ppq
     section_ticks = 4 * loop_ticks
     cycle_ticks = len(ARTS) * section_ticks
