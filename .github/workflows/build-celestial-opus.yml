@@ -1,4 +1,4 @@
-name: Build Celestial Opus MIDI
+name: Build Toilet Story 3 MIDI
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - "tools/build_celestial_opus.py"
-      - "Celestial Opus by ace.mid"
+      - "toilet story 3 thatzachguy remix.mid"
       - "Screenshot-2026-11-29-215347-to-midi.mid"
       - "Screenshot-2026-11-30-164914-to-midi.mid"
       - "Screenshot-2026-11-30-165221-to-midi.mid"
@@ -33,7 +33,7 @@ jobs:
       - name: Upload finished MIDI
         uses: actions/upload-artifact@v4
         with:
-          name: Celestial-Opus-with-5-Arts
-          path: Celestial_Opus_with_5_Arts.mid
+          name: Toilet-Story-3-with-Rainbow-Arts
+          path: Toilet_Story_3_with_Rainbow_Arts.mid
           if-no-files-found: error
           retention-days: 7
