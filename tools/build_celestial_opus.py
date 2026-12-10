@@ -3,7 +3,7 @@ from pathlib import Path
 import random
 import mido
 
-ROOT = Path(".")
+ROOT = Path(".")  # MIDI build root
 MELODY = ROOT / "toilet story 3 thatzachguy remix.mid"
 ARTS = [
     ROOT / "midi-art-to-midi (1).mid",
