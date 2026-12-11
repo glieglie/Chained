@@ -3,51 +3,12 @@ from pathlib import Path
 import random
 import mido
 
-ROOT = Path(".")  # MIDI build root
-MELODY = ROOT / "toilet story 3 thatzachguy remix.mid"
-ARTS = [
-    ROOT / "midi-art-to-midi (1).mid",
-    ROOT / "midi-art-to-midi (2).mid",
-    ROOT / "midi-art-to-midi (3).mid",
-    ROOT / "midi-art-to-midi (4).mid",
-    ROOT / "midi-art-to-midi (5).mid",
-    ROOT / "midi-art-to-midi (6).mid",
-    ROOT / "midi-art-to-midi (7).mid",
-    ROOT / "midi-art-to-midi (8).mid",
-    ROOT / "midi-art-to-midi (9).mid",
-    ROOT / "midi-art-to-midi (10).mid",
-    ROOT / "midi-art-to-midi (11).mid",
-    ROOT / "midi-art-to-midi (12).mid",
-    ROOT / "midi-art-to-midi (13).mid",
-    ROOT / "midi-art-to-midi (14).mid",
-    ROOT / "midi-art-to-midi (15).mid",
-    ROOT / "midi-art-to-midi (16).mid",
-    ROOT / "midi-art-to-midi (17).mid",
-    ROOT / "midi-art-to-midi (18).mid",
-    ROOT / "midi-art-to-midi (19).mid",
-    ROOT / "midi-art-to-midi (20).mid",
-    ROOT / "midi-art-to-midi (21).mid",
-    ROOT / "midi-art-to-midi (22).mid",
-    ROOT / "midi-art-to-midi (23).mid",
-    ROOT / "midi-art-to-midi (24).mid",
-    ROOT / "midi-art-to-midi (25).mid",
-    ROOT / "midi-art-to-midi (26).mid",
-    ROOT / "midi-art-to-midi (27).mid",
-    ROOT / "midi-art-to-midi (28).mid",
-    ROOT / "midi-art-to-midi (29).mid",
-    ROOT / "midi-art-to-midi (30).mid",
-    ROOT / "midi-art-to-midi (31).mid",
-    ROOT / "midi-art-to-midi (32).mid",
-    ROOT / "midi-art-to-midi (33).mid",
-    ROOT / "midi-art-to-midi (34).mid",
-    ROOT / "midi-art-to-midi (35).mid",
-    ROOT / "midi-art-to-midi (36).mid",
-    ROOT / "midi-art-to-midi (37).mid",
-    ROOT / "midi-art-to-midi (48) (1).mid",
-]
-OUTPUT = ROOT / "Toilet_Story_3_with_Rainbow_Arts.mid"
-
+ROOT = Path(".")
+MELODY = ROOT / "[RV 20] Cradles.mid"
+ARTS = [ROOT / f"midi-art-to-midi ({n}).mid" for n in range(range_start := 84, 99)]
+OUTPUT = ROOT / "Cradles_RV20_with_Rainbow_Arts.mid"
 RAINBOW = ["RED", "ORANGE", "YELLOW", "GREEN", "BLUE", "INDIGO", "VIOLET"]
+
 
 def absolute_events(mid):
     events = []
@@ -69,8 +30,9 @@ def absolute_events(mid):
     ))
     return events, end_tick
 
+
 def assign_random_tracks(events, rng):
-    """Randomly assign each note-on to a rainbow track and keep its note-off with it."""
+    """Assign each note-on to a rainbow track and keep its note-off with it."""
     active = defaultdict(deque)
     assignments = []
     for _, msg in events:
@@ -87,6 +49,7 @@ def assign_random_tracks(events, rng):
         assignments.append(track_index)
     return assignments
 
+
 def to_track(events, name, end_tick):
     track = mido.MidiTrack()
     track.append(mido.MetaMessage("track_name", name=name, time=0))
@@ -97,26 +60,21 @@ def to_track(events, name, end_tick):
         key = (getattr(msg, "channel", 0), getattr(msg, "note", -1))
         if msg.type == "note_on" and msg.velocity > 0:
             active[key] = active.get(key, 0) + 1
-        elif msg.type == "note_off" or (
-            msg.type == "note_on" and msg.velocity == 0
-        ):
+        elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
             if active.get(key, 0) > 0:
                 active[key] -= 1
         track.append(msg.copy(time=tick - previous))
         previous = tick
     for (channel, note), count in active.items():
         for _ in range(count):
-            track.append(mido.Message(
-                "note_off", channel=channel, note=note, velocity=0, time=0
-            ))
-    track.append(mido.MetaMessage(
-        "end_of_track", time=max(0, end_tick - previous)
-    ))
+            track.append(mido.Message("note_off", channel=channel, note=note, velocity=0, time=0))
+    track.append(mido.MetaMessage("end_of_track", time=max(0, end_tick - previous)))
     return track
 
+
 def main():
-    if not MELODY.exists() or any(not p.exists() for p in ARTS):
-        missing = [str(p) for p in [MELODY, *ARTS] if not p.exists()]
+    missing = [str(p) for p in [MELODY, *ARTS] if not p.exists()]
+    if missing:
         raise SystemExit("Missing MIDI files: " + ", ".join(missing))
 
     melody = mido.MidiFile(MELODY)
@@ -126,17 +84,17 @@ def main():
         raise SystemExit("Could not determine melody duration.")
 
     result = mido.MidiFile(type=1, ticks_per_beat=ppq)
-    # Copy every original melody track and message unchanged.
+    # Copy every original melody track and message unchanged, including velocities.
     for source_track in melody.tracks:
         result.tracks.append(mido.MidiTrack(msg.copy() for msg in source_track))
 
-    # Each art file occupies 16 beats: four repeats scaled to four beats each.
-    # All art sections cycle until the melody ends.
+    # Each art file occupies 16 beats (four 4-beat repeats); the art sequence
+    # cycles until the melody ends. Art note-on velocities are set to 1.
     loop_ticks = 4 * ppq
     section_ticks = 4 * loop_ticks
     cycle_ticks = len(ARTS) * section_ticks
     scheduled = {i: [] for i in range(len(RAINBOW))}
-    rng = random.Random(20261210)
+    rng = random.Random(20261211)
 
     for art_index, path in enumerate(ARTS):
         art = mido.MidiFile(path)
@@ -174,14 +132,20 @@ def main():
         result.tracks.append(to_track(events, f"{color} - Random Art Notes", melody_end))
 
     result.save(OUTPUT)
+
+    # Verify the original melody tracks are byte-for-byte equivalent at the
+    # MIDI-message level after saving and reloading the combined file.
     check = mido.MidiFile(OUTPUT)
+    for index, source_track in enumerate(melody.tracks):
+        if [msg.bytes() for msg in check.tracks[index]] != [msg.bytes() for msg in source_track]:
+            raise SystemExit(f"Melody track {index} changed during assembly.")
     print(f"Created {OUTPUT} ({OUTPUT.stat().st_size:,} bytes)")
-    print(f"Original melody tracks preserved: {len(melody.tracks)}")
-    print(f"Random rainbow art tracks: {len(RAINBOW)}")
+    print(f"Melody: {MELODY.name}; original tracks preserved: {len(melody.tracks)}")
+    print(f"Art files: {len(ARTS)} (84 through 98)")
+    print(f"Rainbow art tracks: {len(RAINBOW)}")
     print(f"Total tracks: {len(check.tracks)}")
     print(f"PPQ: {ppq}; melody end: {melody_end} ticks")
 
+
 if __name__ == "__main__":
     main()
-
-# Trigger a fresh build using the corrected Toilet Story 3 workflow configuration.
