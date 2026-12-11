@@ -5,7 +5,7 @@ import mido
 
 ROOT = Path(".")
 MELODY = ROOT / "[RV 20] Cradles.mid"
-ARTS = [ROOT / f"midi-art-to-midi ({n}).mid" for n in range(range_start := 84, 99)]
+ARTS = [ROOT / f"midi-art-to-midi ({n}).mid" for n in range(84, 99)]
 OUTPUT = ROOT / "Cradles_RV20_with_Rainbow_Arts.mid"
 RAINBOW = ["RED", "ORANGE", "YELLOW", "GREEN", "BLUE", "INDIGO", "VIOLET"]
 
