@@ -3,25 +3,8 @@ name: Build Cradles RV20 MIDI
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - "tools/build_celestial_opus.py"
-      - "[RV 20] Cradles.mid"
-      - "midi-art-to-midi (84).mid"
-      - "midi-art-to-midi (85).mid"
-      - "midi-art-to-midi (86).mid"
-      - "midi-art-to-midi (87).mid"
-      - "midi-art-to-midi (88).mid"
-      - "midi-art-to-midi (89).mid"
-      - "midi-art-to-midi (90).mid"
-      - "midi-art-to-midi (91).mid"
-      - "midi-art-to-midi (92).mid"
-      - "midi-art-to-midi (93).mid"
-      - "midi-art-to-midi (94).mid"
-      - "midi-art-to-midi (95).mid"
-      - "midi-art-to-midi (96).mid"
-      - "midi-art-to-midi (97).mid"
-      - "midi-art-to-midi (98).mid"
+    branches:
+      - main
 
 permissions:
   contents: read
