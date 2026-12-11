@@ -1,4 +1,4 @@
-name: Build Toilet Story 3 MIDI
+name: Build Cradles RV20 MIDI
 
 on:
   workflow_dispatch:
@@ -6,12 +6,22 @@ on:
     branches: [main]
     paths:
       - "tools/build_celestial_opus.py"
-      - "toilet story 3 thatzachguy remix.mid"
-      - "Screenshot-2026-11-29-215347-to-midi.mid"
-      - "Screenshot-2026-11-30-164914-to-midi.mid"
-      - "Screenshot-2026-11-30-165221-to-midi.mid"
-      - "Screenshot-2026-11-30-170802-to-midi.mid"
-      - "screenshot-to-midi.mid"
+      - "[RV 20] Cradles.mid"
+      - "midi-art-to-midi (84).mid"
+      - "midi-art-to-midi (85).mid"
+      - "midi-art-to-midi (86).mid"
+      - "midi-art-to-midi (87).mid"
+      - "midi-art-to-midi (88).mid"
+      - "midi-art-to-midi (89).mid"
+      - "midi-art-to-midi (90).mid"
+      - "midi-art-to-midi (91).mid"
+      - "midi-art-to-midi (92).mid"
+      - "midi-art-to-midi (93).mid"
+      - "midi-art-to-midi (94).mid"
+      - "midi-art-to-midi (95).mid"
+      - "midi-art-to-midi (96).mid"
+      - "midi-art-to-midi (97).mid"
+      - "midi-art-to-midi (98).mid"
 
 permissions:
   contents: read
@@ -33,7 +43,7 @@ jobs:
       - name: Upload finished MIDI
         uses: actions/upload-artifact@v4
         with:
-          name: Toilet-Story-3-with-Rainbow-Arts
-          path: Toilet_Story_3_with_Rainbow_Arts.mid
+          name: Cradles-RV20-with-Rainbow-Arts
+          path: Cradles_RV20_with_Rainbow_Arts.mid
           if-no-files-found: error
           retention-days: 7
