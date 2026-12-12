@@ -1,0 +1,38 @@
+name: Process Toilet Story 3 MIDI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "toilet story 3 2020 ver 3840 black with tempo.mid.xz"
+      - "tools/cap_track_pitch_nps.py"
+      - ".github/workflows/process-toilet-story.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  process-midi:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install MIDI library
+        run: python -m pip install mido
+      - name: Apply 15 NPS cap per track and pitch
+        run: python tools/cap_track_pitch_nps.py
+      - name: Upload processed MIDI files
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toilet-Story-3-Max-15-NPS-Per-Track-Pitch
+          path: |
+            toilet_story_3_max15_per_track_note.mid
+            toilet_story_3_max15_per_track_note.mid.xz
+          if-no-files-found: error
+          retention-days: 7
