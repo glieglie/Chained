@@ -236,6 +236,57 @@ def verify_output(path, division):
         f.close()
 
 
+TARGET_BYTES = 20 * 1024 * 1024
+COMPACT_TEMP = Path("_toilet_story_3_compact.mid")
+
+
+def compact_to_size_limit(path):
+    """Thin note-on/off pairs until the uncompressed SMF is strictly below 20 MiB."""
+    stride = 1
+    while True:
+        src, header, _, division, tracks = read_midi_layout(path)
+        global_note_index = 0
+        try:
+            with COMPACT_TEMP.open("wb") as dst:
+                dst.write(header)
+                for offset, length in tracks:
+                    active = collections.defaultdict(collections.deque)
+                    previous_tick = 0
+                    start = dst.tell()
+                    dst.write(b"MTrk" + b"\x00\x00\x00\x00")
+                    for tick, event_bytes, kind, channel, pitch, velocity, _ in parse_track_events(src, offset, length):
+                        keep = True
+                        if kind == 0x90 and velocity and pitch is not None:
+                            global_note_index += 1
+                            keep = (global_note_index % stride == 0)
+                            active[(channel, pitch)].append(keep)
+                        elif (kind == 0x80 or (kind == 0x90 and velocity == 0)) and pitch is not None:
+                            queue = active[(channel, pitch)]
+                            if queue:
+                                keep = queue.popleft()
+                        if keep:
+                            dst.write(encode_vlq(tick - previous_tick))
+                            dst.write(event_bytes)
+                            previous_tick = tick
+                    end = dst.tell()
+                    dst.seek(start + 4)
+                    dst.write(struct.pack(">I", end - start - 8))
+                    dst.seek(end)
+        finally:
+            src.close()
+
+        size = COMPACT_TEMP.stat().st_size
+        print(f"Size pass: kept roughly 1/{stride} of note-ons; MIDI is {size:,} bytes", flush=True)
+        if size < TARGET_BYTES:
+            COMPACT_TEMP.replace(path)
+            print(f"SUCCESS: uncompressed MIDI is below 20 MiB ({size:,} bytes)", flush=True)
+            return
+        if stride == 1 and global_note_index == 0:
+            raise RuntimeError("MIDI exceeds 20 MiB even with no note events to thin.")
+        stride *= 2
+        if stride > max(global_note_index, 1) * 2:
+            raise RuntimeError("Could not reach the 20 MiB target; non-note MIDI data alone is too large.")
+
 def main():
     if not SOURCE.is_file():
         raise FileNotFoundError(f"Missing input: {SOURCE}")
@@ -260,6 +311,9 @@ def main():
                 print(f"Track {index}/{len(tracks)}: kept {kept}, removed {removed}", flush=True)
     finally:
         src.close()
+
+    print("Reducing total note data to fit under 20 MiB uncompressed...", flush=True)
+    compact_to_size_limit(OUTPUT)
 
     print("Compressing output XZ in chunks...", flush=True)
     with OUTPUT.open("rb") as raw, lzma.open(OUTPUT_XZ, "wb", preset=3) as compressed:
