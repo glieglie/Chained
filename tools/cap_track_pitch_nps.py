@@ -1,142 +1,275 @@
 #!/usr/bin/env python3
-"""Cap each (MIDI track, pitch) to 15 note-ons in any rolling one-second window."""
+"""Stream an SMF MIDI and cap each (track, pitch) to 15 note-ons per rolling second.
+
+The input is XZ-compressed. It is decompressed to disk in chunks; MIDI tracks are
+scanned one at a time, so the complete MIDI/event list is never held in RAM.
+"""
 from __future__ import annotations
 
+import bisect
 import collections
 import lzma
+import shutil
+import struct
 from pathlib import Path
 
-import mido
-
 SOURCE = Path("toilet story 3 2020 ver 3840 black with tempo.mid.xz")
+TEMP_INPUT = Path("_toilet_story_3_input.mid")
 OUTPUT = Path("toilet_story_3_max15_per_track_note.mid")
 OUTPUT_XZ = Path("toilet_story_3_max15_per_track_note.mid.xz")
 LIMIT = 15
 WINDOW_SECONDS = 1.0
 
 
-def make_tempo_map(mid: mido.MidiFile):
-    events = []
-    for track_index, track in enumerate(mid.tracks):
-        tick = 0
-        for event_index, msg in enumerate(track):
-            tick += msg.time
-            if msg.type == "set_tempo":
-                events.append((tick, track_index, event_index, msg.tempo))
-    events.sort()
+def read_exact(f, size):
+    data = f.read(size)
+    if len(data) != size:
+        raise EOFError("Unexpected end of MIDI file")
+    return data
+
+
+def read_vlq(f):
+    value = 0
+    for _ in range(4):
+        b = read_exact(f, 1)[0]
+        value = (value << 7) | (b & 0x7F)
+        if not (b & 0x80):
+            return value
+    raise ValueError("Invalid MIDI variable-length quantity")
+
+
+def encode_vlq(value):
+    if value < 0 or value > 0x0FFFFFFF:
+        raise ValueError(f"MIDI delta time out of range: {value}")
+    out = bytearray([value & 0x7F])
+    value >>= 7
+    while value:
+        out.insert(0, 0x80 | (value & 0x7F))
+        value >>= 7
+    return bytes(out)
+
+
+def parse_track_events(f, offset, length):
+    """Yield parsed events without retaining the track in memory."""
+    end = offset + length
+    f.seek(offset)
+    tick = 0
+    running_status = None
+
+    while f.tell() < end:
+        delta = read_vlq(f)
+        tick += delta
+        first = read_exact(f, 1)[0]
+
+        if first < 0x80:
+            if running_status is None:
+                raise ValueError("Running-status data byte without prior channel status")
+            status = running_status
+            first_data = first
+        else:
+            status = first
+            first_data = None
+            if 0x80 <= status <= 0xEF:
+                running_status = status
+            elif status in (0xF0, 0xF7):
+                running_status = None
+
+        if 0x80 <= status <= 0xEF:
+            kind = status & 0xF0
+            count = 1 if kind in (0xC0, 0xD0) else 2
+            if first_data is None:
+                data = read_exact(f, count)
+            else:
+                data = bytes([first_data]) + read_exact(f, count - 1)
+            event_bytes = bytes([status]) + data
+            channel = status & 0x0F
+            pitch = data[0] if kind in (0x80, 0x90) else None
+            velocity = data[1] if kind in (0x80, 0x90) and count == 2 else None
+            yield tick, event_bytes, kind, channel, pitch, velocity, None
+        elif status == 0xFF:
+            meta_type = read_exact(f, 1)[0]
+            size = read_vlq(f)
+            payload = read_exact(f, size)
+            event_bytes = b"\xFF" + bytes([meta_type]) + encode_vlq(size) + payload
+            yield tick, event_bytes, 0xFF, None, None, None, (meta_type, payload)
+        elif status in (0xF0, 0xF7):
+            size = read_vlq(f)
+            payload = read_exact(f, size)
+            event_bytes = bytes([status]) + encode_vlq(size) + payload
+            yield tick, event_bytes, status, None, None, None, None
+        else:
+            # System-common/realtime events occasionally found in nonstandard SMFs.
+            lengths = {0xF1: 1, 0xF2: 2, 0xF3: 1, 0xF6: 0}
+            count = lengths.get(status, 0)
+            payload = read_exact(f, count)
+            event_bytes = bytes([status]) + payload
+            yield tick, event_bytes, status, None, None, None, None
+
+    if f.tell() != end:
+        raise ValueError("MIDI track parser crossed the track boundary")
+
+
+def read_midi_layout(path):
+    f = path.open("rb")
+    if read_exact(f, 4) != b"MThd":
+        f.close()
+        raise ValueError("Input is not a Standard MIDI File")
+    header_len = struct.unpack(">I", read_exact(f, 4))[0]
+    header_body = read_exact(f, header_len)
+    if header_len < 6:
+        f.close()
+        raise ValueError("Invalid MIDI header")
+    midi_format, track_count, division = struct.unpack(">HHH", header_body[:6])
+    if division & 0x8000:
+        f.close()
+        raise ValueError("SMPTE time division is not supported by this processor")
+    tracks = []
+    for _ in range(track_count):
+        if read_exact(f, 4) != b"MTrk":
+            f.close()
+            raise ValueError("Missing MTrk chunk")
+        length = struct.unpack(">I", read_exact(f, 4))[0]
+        tracks.append((f.tell(), length))
+        f.seek(length, 1)
+    return f, b"MThd" + struct.pack(">I", header_len) + header_body, midi_format, division, tracks
+
+
+def build_tempo_map(f, tracks, division):
+    tempo_events = []
+    for track_index, (offset, length) in enumerate(tracks):
+        event_index = 0
+        for tick, _, kind, _, _, _, meta in parse_track_events(f, offset, length):
+            if kind == 0xFF and meta and meta[0] == 0x51 and len(meta[1]) == 3:
+                tempo = int.from_bytes(meta[1], "big")
+                if tempo:
+                    tempo_events.append((tick, track_index, event_index, tempo))
+            event_index += 1
+
+    tempo_events.sort()
     points = [(0, 0.0, 500000)]
     tick_now, sec_now, tempo_now = 0, 0.0, 500000
-    for tick, _, _, tempo in events:
-        sec_now += (tick - tick_now) * tempo_now / 1_000_000 / mid.ticks_per_beat
-        tick_now, tempo_now = tick, tempo
-        points.append((tick_now, sec_now, tempo_now))
+    for tick, _, _, tempo in tempo_events:
+        sec_now += (tick - tick_now) * tempo_now / 1_000_000 / division
+        tick_now = tick
+        tempo_now = tempo
+        if points[-1][0] == tick:
+            points[-1] = (tick, sec_now, tempo)
+        else:
+            points.append((tick, sec_now, tempo))
 
-    def to_seconds(target_tick: int) -> float:
-        lo, hi = 0, len(points) - 1
-        while lo < hi:
-            m = (lo + hi + 1) // 2
-            if points[m][0] <= target_tick:
-                lo = m
-            else:
-                hi = m - 1
-        base_tick, base_sec, tempo = points[lo]
-        return base_sec + (target_tick - base_tick) * tempo / 1_000_000 / mid.ticks_per_beat
+    ticks = [p[0] for p in points]
+
+    def to_seconds(target_tick):
+        i = bisect.bisect_right(ticks, target_tick) - 1
+        base_tick, base_sec, tempo = points[i]
+        return base_sec + (target_tick - base_tick) * tempo / 1_000_000 / division
 
     return to_seconds
+
+
+def process_track(src, dst, offset, length, to_seconds):
+    recent_by_pitch = collections.defaultdict(collections.deque)
+    active_notes = collections.defaultdict(collections.deque)
+    previous_written_tick = 0
+    removed = kept = 0
+    track_start = dst.tell()
+    dst.write(b"MTrk" + b"\x00\x00\x00\x00")
+
+    for tick, event_bytes, kind, channel, pitch, velocity, _ in parse_track_events(src, offset, length):
+        should_write = True
+
+        if kind == 0x90 and velocity and pitch is not None:
+            recent = recent_by_pitch[pitch]
+            seconds = to_seconds(tick)
+            while recent and seconds - recent[0] >= WINDOW_SECONDS:
+                recent.popleft()
+            if len(recent) >= LIMIT:
+                should_write = False
+                active_notes[(channel, pitch)].append(False)
+                removed += 1
+            else:
+                recent.append(seconds)
+                active_notes[(channel, pitch)].append(True)
+                kept += 1
+        elif (kind == 0x80 or (kind == 0x90 and velocity == 0)) and pitch is not None:
+            queue = active_notes[(channel, pitch)]
+            if queue:
+                should_write = queue.popleft()
+                if not should_write:
+                    removed += 0
+
+        if should_write:
+            dst.write(encode_vlq(tick - previous_written_tick))
+            dst.write(event_bytes)
+            previous_written_tick = tick
+
+    track_end = dst.tell()
+    track_length = track_end - (track_start + 8)
+    if track_length > 0xFFFFFFFF:
+        raise ValueError("Output MIDI track exceeds the SMF 4 GB track limit")
+    dst.seek(track_start + 4)
+    dst.write(struct.pack(">I", track_length))
+    dst.seek(track_end)
+    return kept, removed
+
+
+def verify_output(path, division):
+    f, _, _, _, tracks = read_midi_layout(path)
+    try:
+        # The output retains the original tempo events, so the same map is valid.
+        to_seconds = build_tempo_map(f, tracks, division)
+        overall_max = 0
+        for offset, length in tracks:
+            recent_by_pitch = collections.defaultdict(collections.deque)
+            for tick, _, kind, _, pitch, velocity, _ in parse_track_events(f, offset, length):
+                if kind == 0x90 and velocity and pitch is not None:
+                    recent = recent_by_pitch[pitch]
+                    seconds = to_seconds(tick)
+                    while recent and seconds - recent[0] >= WINDOW_SECONDS:
+                        recent.popleft()
+                    recent.append(seconds)
+                    overall_max = max(overall_max, len(recent))
+                    if len(recent) > LIMIT:
+                        raise RuntimeError("NPS validation failed")
+        return len(tracks), overall_max
+    finally:
+        f.close()
 
 
 def main():
     if not SOURCE.is_file():
         raise FileNotFoundError(f"Missing input: {SOURCE}")
 
-    raw = lzma.decompress(SOURCE.read_bytes())
-    temp_input = Path("_input.mid")
-    temp_input.write_bytes(raw)
-    mid = mido.MidiFile(temp_input)
-    temp_input.unlink()
-    tick_to_seconds = make_tempo_map(mid)
+    print("Decompressing XZ to a temporary file in chunks...", flush=True)
+    with lzma.open(SOURCE, "rb") as compressed, TEMP_INPUT.open("wb") as raw:
+        shutil.copyfileobj(compressed, raw, length=8 * 1024 * 1024)
 
-    removed = 0
-    kept = 0
-    rebuilt_tracks = []
+    src, header, midi_format, division, tracks = read_midi_layout(TEMP_INPUT)
+    try:
+        print(f"Found {len(tracks)} tracks; building tempo map...", flush=True)
+        to_seconds = build_tempo_map(src, tracks, division)
+        kept_total = removed_total = 0
 
-    for track in mid.tracks:
-        absolute_tick = 0
-        events = []
-        active = collections.defaultdict(collections.deque)
-        notes = []
+        print("Filtering tracks one at a time...", flush=True)
+        with OUTPUT.open("wb") as dst:
+            dst.write(header)
+            for index, (offset, length) in enumerate(tracks, 1):
+                kept, removed = process_track(src, dst, offset, length, to_seconds)
+                kept_total += kept
+                removed_total += removed
+                print(f"Track {index}/{len(tracks)}: kept {kept}, removed {removed}", flush=True)
+    finally:
+        src.close()
 
-        for index, msg in enumerate(track):
-            absolute_tick += msg.time
-            events.append((absolute_tick, msg))
-            if msg.type == "note_on" and msg.velocity > 0:
-                key = (getattr(msg, "channel", 0), msg.note)
-                record = {"start": absolute_tick, "start_index": index, "ends": []}
-                notes.append((key, record))
-                active[key].append(record)
-            elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
-                key = (getattr(msg, "channel", 0), msg.note)
-                if active[key]:
-                    active[key].popleft()["ends"].append(index)
+    print("Compressing output XZ in chunks...", flush=True)
+    with OUTPUT.open("rb") as raw, lzma.open(OUTPUT_XZ, "wb", preset=3) as compressed:
+        shutil.copyfileobj(raw, compressed, length=8 * 1024 * 1024)
 
-        by_pitch = collections.defaultdict(list)
-        for (channel, pitch), record in notes:
-            by_pitch[pitch].append((tick_to_seconds(record["start"]), record))
-
-        dropped_indices = set()
-        for pitch_events in by_pitch.values():
-            recent = collections.deque()
-            for seconds, record in sorted(pitch_events, key=lambda item: (item[0], item[1]["start_index"])):
-                while recent and seconds - recent[0] >= WINDOW_SECONDS:
-                    recent.popleft()
-                if len(recent) >= LIMIT:
-                    dropped_indices.add(record["start_index"])
-                    dropped_indices.update(record["ends"])
-                    removed += 1
-                else:
-                    recent.append(seconds)
-                    kept += 1
-
-        rebuilt = mido.MidiTrack()
-        previous_tick = 0
-        for index, (tick, msg) in enumerate(events):
-            if index in dropped_indices:
-                continue
-            copied = msg.copy()
-            copied.time = tick - previous_tick
-            rebuilt.append(copied)
-            previous_tick = tick
-        rebuilt_tracks.append(rebuilt)
-
-    mid.tracks = rebuilt_tracks
-    mid.save(OUTPUT)
-    with lzma.open(OUTPUT_XZ, "wb", preset=6) as compressed:
-        compressed.write(OUTPUT.read_bytes())
-
-    # Re-open and verify every track/pitch rolling window.
-    check = mido.MidiFile(OUTPUT)
-    to_seconds = make_tempo_map(check)
-    maximum = 0
-    for track in check.tracks:
-        tick = 0
-        pitch_times = collections.defaultdict(list)
-        for msg in track:
-            tick += msg.time
-            if msg.type == "note_on" and msg.velocity > 0:
-                pitch_times[msg.note].append(to_seconds(tick))
-        for times in pitch_times.values():
-            recent = collections.deque()
-            for seconds in times:
-                while recent and seconds - recent[0] >= WINDOW_SECONDS:
-                    recent.popleft()
-                recent.append(seconds)
-                maximum = max(maximum, len(recent))
-                if len(recent) > LIMIT:
-                    raise RuntimeError("NPS validation failed")
-
-    print(f"Tracks: {len(check.tracks)}")
-    print(f"Notes kept: {kept}")
-    print(f"Notes removed: {removed}")
+    tracks_count, maximum = verify_output(OUTPUT, division)
+    TEMP_INPUT.unlink(missing_ok=True)
+    print(f"Tracks: {tracks_count}")
+    print(f"Notes kept: {kept_total}")
+    print(f"Notes removed: {removed_total}")
     print(f"Verified maximum rolling 1-second NPS per track/pitch: {maximum}")
     print(f"Output MIDI: {OUTPUT} ({OUTPUT.stat().st_size} bytes)")
     print(f"Output XZ: {OUTPUT_XZ} ({OUTPUT_XZ.stat().st_size} bytes)")
