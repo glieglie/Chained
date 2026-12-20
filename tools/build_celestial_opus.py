@@ -4,9 +4,9 @@ import random
 import mido
 
 ROOT = Path(".")
-MELODY = ROOT / "[RV 20] Cradles.mid"
-ARTS = [ROOT / f"midi-art-to-midi ({n}).mid" for n in range(84, 99)]
-OUTPUT = ROOT / "Cradles_RV20_with_Rainbow_Arts.mid"
+MELODY = ROOT / "[Audio] Level Exclaim Ex Yaju Ver.mid"
+ARTS = [ROOT / f"midi-art-to-midi ({n}).mid" for n in (87, 51, 50, 56, 81)]
+OUTPUT = ROOT / "Level_Exclaim_Ex_Yaju_with_Rainbow_Arts.mid"
 RAINBOW = ["RED", "ORANGE", "YELLOW", "GREEN", "BLUE", "INDIGO", "VIOLET"]
 
 
@@ -141,7 +141,7 @@ def main():
             raise SystemExit(f"Melody track {index} changed during assembly.")
     print(f"Created {OUTPUT} ({OUTPUT.stat().st_size:,} bytes)")
     print(f"Melody: {MELODY.name}; original tracks preserved: {len(melody.tracks)}")
-    print(f"Art files: {len(ARTS)} (84 through 98)")
+    print("Art files: 87, 51, 50, 56, 81")
     print(f"Rainbow art tracks: {len(RAINBOW)}")
     print(f"Total tracks: {len(check.tracks)}")
     print(f"PPQ: {ppq}; melody end: {melody_end} ticks")
@@ -150,4 +150,4 @@ def main():
 if __name__ == "__main__":
     main()
 
-# Rebuild trigger for Cradles RV20.
+# Rebuild trigger for Level Exclaim Ex Yaju with selected art.
