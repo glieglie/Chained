@@ -1,4 +1,4 @@
-name: Build Cradles RV20 MIDI
+name: Build Level Exclaim Ex Yaju MIDI
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
       - name: Upload finished MIDI
         uses: actions/upload-artifact@v4
         with:
-          name: Cradles-RV20-with-Rainbow-Arts
-          path: Cradles_RV20_with_Rainbow_Arts.mid
+          name: Level-Exclaim-Ex-Yaju-with-Rainbow-Arts
+          path: Level_Exclaim_Ex_Yaju_with_Rainbow_Arts.mid
           if-no-files-found: error
           retention-days: 7
