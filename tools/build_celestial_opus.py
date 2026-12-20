@@ -80,8 +80,17 @@ def main():
     melody = mido.MidiFile(MELODY)
     ppq = melody.ticks_per_beat
     _, melody_end = absolute_events(melody)
-    if melody_end <= 0:
-        raise SystemExit("Could not determine melody duration.")
+    final_slam_tick = 0
+    for source_track in melody.tracks:
+        tick = 0
+        for msg in source_track:
+            tick += msg.time
+            if msg.type in ("note_on", "note_off") and (
+                msg.type == "note_off" or msg.velocity > 0
+            ):
+                final_slam_tick = max(final_slam_tick, tick)
+    if melody_end <= 0 or final_slam_tick <= 0:
+        raise SystemExit("Could not determine melody duration or final slam.")
 
     result = mido.MidiFile(type=1, ticks_per_beat=ppq)
     # Copy every original melody track and message unchanged, including velocities.
@@ -89,7 +98,8 @@ def main():
         result.tracks.append(mido.MidiTrack(msg.copy() for msg in source_track))
 
     # Each art file occupies 16 beats (four 4-beat repeats); the art sequence
-    # cycles until the melody ends. Art note-on velocities are set to 1.
+    # cycles only through the final slam. The original melody tracks remain
+    # untouched, including any tail after the final note. Art note-on velocities are set to 1.
     loop_ticks = 4 * ppq
     section_ticks = 4 * loop_ticks
     cycle_ticks = len(ARTS) * section_ticks
@@ -104,7 +114,7 @@ def main():
         assignments = assign_random_tracks(art_events, rng)
 
         cycle_start = art_index * section_ticks
-        while cycle_start < melody_end:
+        while cycle_start < final_slam_tick:
             for repeat in range(4):
                 loop_start = cycle_start + repeat * loop_ticks
                 for event_index, (source_tick, msg) in enumerate(art_events):
@@ -113,7 +123,7 @@ def main():
                         continue
                     scaled = int(round(source_tick * loop_ticks / art_end))
                     target_tick = loop_start + scaled
-                    if target_tick > melody_end:
+                    if target_tick > final_slam_tick:
                         continue
                     if msg.type == "note_on" and msg.velocity > 0:
                         msg = msg.copy(time=0, velocity=1)
@@ -129,7 +139,7 @@ def main():
             0 if item[1].type == "note_off" or
             (item[1].type == "note_on" and item[1].velocity == 0) else 1
         ))
-        result.tracks.append(to_track(events, f"{color} - Random Art Notes", melody_end))
+        result.tracks.append(to_track(events, f"{color} - Random Art Notes", final_slam_tick))
 
     result.save(OUTPUT)
 
@@ -144,7 +154,7 @@ def main():
     print("Art files: 87, 51, 50, 56, 81")
     print(f"Rainbow art tracks: {len(RAINBOW)}")
     print(f"Total tracks: {len(check.tracks)}")
-    print(f"PPQ: {ppq}; melody end: {melody_end} ticks")
+    print(f"PPQ: {ppq}; melody end: {melody_end} ticks; art cutoff at final slam: {final_slam_tick} ticks")
 
 
 if __name__ == "__main__":
